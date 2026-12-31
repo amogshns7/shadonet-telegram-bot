@@ -1,11 +1,12 @@
 services:
-  - type: worker
+  - type: web
     name: shadonet-telegram-bot
     runtime: python
-    plan: starter
+    plan: free
     region: frankfurt
     buildCommand: pip install -r requirements.txt
-    startCommand: python bot.py
+    startCommand: uvicorn bot:api --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
     autoDeploy: true
     envVars:
       - key: BOT_TOKEN
@@ -13,4 +14,6 @@ services:
       - key: ADMIN_ID
         sync: false
       - key: SUPPORT_USERNAME
+        sync: false
+      - key: WEBHOOK_SECRET
         sync: false
