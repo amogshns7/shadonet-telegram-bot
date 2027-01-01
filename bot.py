@@ -15,11 +15,6 @@ DB_PATH = os.getenv("DATABASE_PATH", "/tmp/shadonet.sqlite3")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 PUBLIC_URL = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
 
-PACKAGES = {
-    "10": (10, 60500), "20": (20, 121000), "30": (30, 181500),
-    "50": (50, 302500), "100": (100, 605000), "200": (200, 1210000),
-}
-
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("shadonet")
 telegram_app = Application.builder().token(TOKEN).build()
@@ -33,139 +28,106 @@ def connect():
 
 def init_db():
     with connect() as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS orders (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
-            username TEXT, package_gb INTEGER NOT NULL, price INTEGER NOT NULL,
-            status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL
+        db.execute("""CREATE TABLE IF NOT EXISTS demo_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            username TEXT,
+            option_name TEXT NOT NULL,
+            created_at TEXT NOT NULL
         )""")
-        db.execute("""CREATE TABLE IF NOT EXISTS configs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, package_gb INTEGER NOT NULL,
-            config TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0, order_id INTEGER
-        )""")
-
-
-def toman(value):
-    return f"{value:,}".replace(",", "،")
 
 
 def home_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⚡ خرید کانفیگ", callback_data="buy"),
-         InlineKeyboardButton("🎁 سرور تستی", callback_data="test")],
-        [InlineKeyboardButton("⚙️ مدیریت کانفیگ‌ها", callback_data="stock"),
-         InlineKeyboardButton("👤 حساب کاربری", callback_data="account")],
+        [InlineKeyboardButton("🧪 شروع آزمایش", callback_data="demo")],
+        [InlineKeyboardButton("👤 حساب کاربری", callback_data="account")],
         [InlineKeyboardButton("📚 راهنما", callback_data="help"),
-         InlineKeyboardButton("☎️ ارتباط با پشتیبانی", callback_data="support")],
+         InlineKeyboardButton("☎️ پشتیبانی", callback_data="support")],
     ])
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "به فروشگاه شادونت خوش آمدید 🌐\nاز منوی زیر انتخاب کنید:",
+        "به ربات آزمایشی شادونت خوش آمدید 🌐\n"
+        "این نسخه برای آزمایش منوها و ثبت درخواست نمایشی است؛ "
+        "پرداخت یا ارائه سرویس واقعی انجام نمی‌شود.",
         reply_markup=home_keyboard())
-
-
-async def show_packages(query):
-    buttons = [[InlineKeyboardButton(
-        f"{gb} گیگابایت — {toman(price)} تومان", callback_data=f"order:{key}")]
-        for key, (gb, price) in PACKAGES.items()]
-    buttons.append([InlineKeyboardButton("⬅️ بازگشت", callback_data="home")])
-    await query.edit_message_text("حجم موردنظر را انتخاب کنید:",
-                                  reply_markup=InlineKeyboardMarkup(buttons))
 
 
 async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     data = query.data or ""
-    back = InlineKeyboardMarkup([[InlineKeyboardButton("بازگشت به منو", callback_data="home")]])
+    back = InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ بازگشت به منو", callback_data="home")]])
 
     if data == "home":
         await query.edit_message_text("منوی اصلی شادونت:", reply_markup=home_keyboard())
-    elif data == "buy":
-        await show_packages(query)
-    elif data.startswith("order:"):
-        key = data.split(":", 1)[1]
-        if key not in PACKAGES:
-            await query.edit_message_text("بسته انتخاب‌شده معتبر نیست.")
+    elif data == "demo":
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton("گزینه آزمایشی A", callback_data="demo:A")],
+            [InlineKeyboardButton("گزینه آزمایشی B", callback_data="demo:B")],
+            [InlineKeyboardButton("گزینه آزمایشی C", callback_data="demo:C")],
+            [InlineKeyboardButton("⬅️ بازگشت", callback_data="home")],
+        ])
+        await query.edit_message_text("یکی از گزینه‌های نمایشی را انتخاب کن:", reply_markup=keyboard)
+    elif data.startswith("demo:"):
+        option = data.split(":", 1)[1]
+        if option not in {"A", "B", "C"}:
+            await query.edit_message_text("گزینه معتبر نیست.", reply_markup=back)
             return
-        gb, price = PACKAGES[key]
         user = query.from_user
         with connect() as db:
             cur = db.execute(
-                "INSERT INTO orders(user_id, username, package_gb, price, created_at) VALUES(?,?,?,?,?)",
-                (user.id, user.username or "", gb, price, datetime.now(timezone.utc).isoformat()))
-            order_id = cur.lastrowid
+                "INSERT INTO demo_requests(user_id, username, option_name, created_at) VALUES(?,?,?,?)",
+                (user.id, user.username or "", option,
+                 datetime.now(timezone.utc).isoformat()))
+            request_id = cur.lastrowid
         await query.edit_message_text(
-            f"سفارش شما ثبت شد.\nشماره سفارش: #{order_id}\nبسته: {gb} گیگابایت"
-            f"\nمبلغ: {toman(price)} تومان\n\n"
-            "درگاه پرداخت هنوز متصل نیست؛ این سفارش پرداخت‌شده محسوب نمی‌شود "
-            "و کانفیگی به‌صورت خودکار تحویل داده نخواهد شد.", reply_markup=back)
+            f"درخواست آزمایشی ثبت شد: #{request_id}\n"
+            f"گزینه: {option}\n\n"
+            "این فقط یک ثبت نمایشی است؛ پرداخت و تحویل هیچ سرویسی انجام نشده است.",
+            reply_markup=back)
         if ADMIN_ID:
             try:
                 await context.bot.send_message(
-                    ADMIN_ID, f"سفارش جدید #{order_id}\nکاربر: {user.id}\n"
-                    f"بسته: {gb}GB\nمبلغ: {toman(price)} تومان")
+                    ADMIN_ID, f"درخواست آزمایشی #{request_id}\nکاربر: {user.id}\nگزینه: {option}")
             except Exception:
                 log.exception("Admin notification failed")
-    elif data == "test":
-        await query.edit_message_text("فعلاً سرور تستی در سیستم ثبت نشده است.", reply_markup=back)
     elif data == "account":
         with connect() as db:
-            count = db.execute("SELECT COUNT(*) FROM orders WHERE user_id=?",
-                               (query.from_user.id,)).fetchone()[0]
+            count = db.execute(
+                "SELECT COUNT(*) FROM demo_requests WHERE user_id=?",
+                (query.from_user.id,)).fetchone()[0]
         await query.edit_message_text(
-            f"شناسه کاربری: {query.from_user.id}\nتعداد سفارش‌ها: {count}", reply_markup=back)
-    elif data == "stock":
-        await query.edit_message_text("مدیریت موجودی فقط برای مدیر فعال است. از دستور /stock استفاده کنید.",
-                                      reply_markup=back)
+            f"شناسه کاربری: {query.from_user.id}\nتعداد درخواست‌های آزمایشی: {count}",
+            reply_markup=back)
     elif data == "help":
         await query.edit_message_text(
-            "برای ثبت سفارش، خرید کانفیگ را انتخاب کنید. پرداخت آنلاین و تحویل خودکار هنوز راه‌اندازی نشده است.",
+            "راهنما:\n۱) شروع آزمایش را بزن.\n"
+            "۲) یک گزینه نمایشی انتخاب کن.\n"
+            "۳) شماره درخواست آزمایشی را دریافت می‌کنی.\n\n"
+            "این نسخه پرداخت، فروش یا تحویل سرویس واقعی ندارد.",
             reply_markup=back)
     elif data == "support":
         msg = f"پشتیبانی: @{SUPPORT_USERNAME}" if SUPPORT_USERNAME else "شناسه پشتیبانی تنظیم نشده است."
         await query.edit_message_text(msg, reply_markup=back)
 
 
-def admin_only(update):
-    return bool(ADMIN_ID and update.effective_user and update.effective_user.id == ADMIN_ID)
-
-
-async def addconfig(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not admin_only(update):
-        return
-    if len(context.args) < 2 or context.args[0] not in PACKAGES:
-        await update.effective_message.reply_text("فرمت: /addconfig 10 متن_کانفیگ")
-        return
-    gb = int(context.args[0])
-    config = " ".join(context.args[1:]).strip()
-    with connect() as db:
-        db.execute("INSERT INTO configs(package_gb, config) VALUES(?,?)", (gb, config))
-    await update.effective_message.reply_text(f"کانفیگ {gb}GB به موجودی اضافه شد.")
-
-
-async def stock(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not admin_only(update):
-        return
-    with connect() as db:
-        rows = db.execute(
-            "SELECT package_gb, COUNT(*) AS count FROM configs WHERE used=0 "
-            "GROUP BY package_gb ORDER BY package_gb").fetchall()
-    report = "\n".join(f"{row['package_gb']}GB: {row['count']}" for row in rows) or "موجودی خالی است."
-    await update.effective_message.reply_text("موجودی کانفیگ‌ها:\n" + report)
-
-
 async def adminhelp(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if admin_only(update):
-        await update.effective_message.reply_text(
-            "دستورهای مدیر:\n/addconfig 10 متن_کانفیگ\n/stock\n"
-            "پرداخت و تحویل خودکار هنوز پیاده‌سازی نشده‌اند.")
+    if not ADMIN_ID or not update.effective_user or update.effective_user.id != ADMIN_ID:
+        return
+    with connect() as db:
+        count = db.execute("SELECT COUNT(*) FROM demo_requests").fetchone()[0]
+        rows = db.execute(
+            "SELECT option_name, COUNT(*) AS n FROM demo_requests GROUP BY option_name ORDER BY option_name"
+        ).fetchall()
+    summary = "\n".join(f"{r['option_name']}: {r['n']}" for r in rows) or "هنوز درخواستی ثبت نشده."
+    await update.effective_message.reply_text(
+        f"آمار ربات آزمایشی\nکل درخواست‌ها: {count}\n{summary}\n\n"
+        "این نسخه فقط درخواست‌های نمایشی را ثبت می‌کند.")
 
 
 telegram_app.add_handler(CommandHandler("start", start))
-telegram_app.add_handler(CommandHandler("addconfig", addconfig))
-telegram_app.add_handler(CommandHandler("stock", stock))
 telegram_app.add_handler(CommandHandler("adminhelp", adminhelp))
 telegram_app.add_handler(CallbackQueryHandler(callback))
 
@@ -201,7 +163,10 @@ async def health():
 
 
 @api.post("/telegram")
-async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: str | None = Header(default=None)):
+async def telegram_webhook(
+    request: Request,
+    x_telegram_bot_api_secret_token: str | None = Header(default=None),
+):
     if x_telegram_bot_api_secret_token != WEBHOOK_SECRET:
         raise HTTPException(status_code=403, detail="Invalid webhook secret")
     payload = await request.json()
